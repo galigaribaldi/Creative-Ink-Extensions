@@ -1,0 +1,21 @@
+# Configuración de Codex para Creative-Ink-Extensions (se carga si el proyecto es de confianza).
+# Los agentes escriben código; git que escribe, instalar, borrar y publicar es del programador.
+
+sandbox_mode = "workspace-write"
+# approval_policy lo fija la política de la empresa (on-request); en `codex exec` no hay a quién
+# preguntar, así que lo que necesite permisos extra simplemente falla.
+model_reasoning_effort = "medium"
+
+[sandbox_workspace_write]
+network_access = false
+# go test / go vet necesitan su caché, que vive fuera del repositorio. Los tests de gitexec crean
+# repositorios de prueba en t.TempDir().
+writable_roots = ["/Users/hcabrera/Library/Caches/go-build", "/tmp"]
+
+[shell_environment_policy]
+inherit = "all"
+
+[shell_environment_policy.set]
+GOFLAGS = "-mod=readonly"
+GOPROXY = "off"
+GIT_TERMINAL_PROMPT = "0"

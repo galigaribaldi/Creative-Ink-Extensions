@@ -1,0 +1,21 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Claude Code (preferencias locales por usuario)
+.claude/settings.local.json
+
+# Codex: encargos e informes de los agentes (locales)
+.codex/tasks/
+.codex/reports/
+
+# Go workspace local: nunca se sube (los módulos de extensions/ usan replace ../../sdk).
+go.work
+go.work.sum
+
+# Binarios y paquetes de distribución
+bin/
+dist/
+*.exe
+*.test
+*.out

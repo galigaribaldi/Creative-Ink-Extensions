@@ -1,0 +1,33 @@
+# Creative-Ink-Extensions: comandos que SOLO ejecuta el programador (CLAUDE.md, reglas 1 y 2).
+# Comprobar: codex execpolicy check --rules .codex/rules/default.rules git push origin
+# Nota: estas reglas aplican a los comandos que Codex lanza en la shell. Los tests pueden ejecutar git
+# desde su código para crear repositorios de prueba en t.TempDir() (AGENTS.md).
+
+prefix_rule(
+    pattern = ["git", ["add", "rm", "commit", "push", "reset", "restore", "checkout", "switch",
+                       "branch", "merge", "rebase", "stash", "tag", "clean", "remote", "config",
+                       "init", "filter-branch", "cherry-pick", "revert", "worktree", "am", "apply",
+                       "pull", "fetch", "clone"]],
+    decision = "forbidden",
+    justification = "Git que escribe o usa la red: solo el programador. Lectura (status, diff, log, show) permitida.",
+)
+
+prefix_rule(pattern = ["git", "-C"], decision = "forbidden",
+    justification = "Nada de git sobre otras carpetas (Creative-ink, el worktree fijo): trabaja en este repositorio.")
+
+prefix_rule(pattern = [["npm", "npx", "pnpm", "yarn", "bun"]], decision = "forbidden",
+    justification = "Este repositorio no tiene frontend; dependencias y scripts: el programador.")
+
+prefix_rule(pattern = ["go", ["get", "install", "run", "generate"]], decision = "forbidden",
+    justification = "Instalación o ejecución: la hace el programador.")
+prefix_rule(pattern = ["go", "mod", ["tidy", "download", "init", "edit", "vendor"]], decision = "forbidden",
+    justification = "go.mod lo cambia el programador.")
+prefix_rule(pattern = ["go", "work"], decision = "forbidden",
+    justification = "go.work lo crea el programador.")
+
+prefix_rule(pattern = [["brew", "apt", "apt-get", "dnf", "pacman", "sudo", "curl", "wget",
+                        "pip", "pip3", "gh"]], decision = "forbidden",
+    justification = "Instalación, red o publicación: el programador.")
+
+prefix_rule(pattern = [["rm", "rmdir", "unlink", "shred", "trash"]], decision = "forbidden",
+    justification = "Borrar por shell: no. Para quitar un archivo del código usa apply_patch y avísalo en el informe.")
