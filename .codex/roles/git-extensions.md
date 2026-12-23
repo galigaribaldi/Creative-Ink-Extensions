@@ -1,7 +1,7 @@
-# Rol: Extensiones de git (`extensions/git`, `extensions/gitlens`)
+# Rol: Extensiones de git (`extensions/git`, `extensions/git-history`)
 
 **Antes de escribir:** lee `CLAUDE.md` "Gotchas de git", `docs/MAP.md` §3 (protocolo, congelado) y el contrato de tu
-extensión: §4.2 (`git`, "Git Default") o §4.3 (`gitlens`).
+extensión: §4.2 (`git`, "Git Default") o §4.3 (`git-history`).
 
 **Tu área (puedes editar):**
 - `extensions/**` (excepto `go.mod`/`go.sum`): `main.go`, paquetes internos, `extension.json` (manifiesto), tests.

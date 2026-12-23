@@ -12,7 +12,7 @@ Mapa de directorios, protocolo v0, contratos de las extensiones y buzón de soli
   Paquetes previstos: `protocol` (tipos y métodos v0), `manifest` (manifiesto y validación), `jsonrpc` (transporte),
   `extension` (bucle JSON-RPC para escribir una extensión), `gitexec` (ejecutor de git seguro) y `fakehost` (host
   falso para tests).
-- **`extensions/<id>/`**: un módulo Go y un binario por extensión (`git`, `gitlens`). Dependen del SDK con un
+- **`extensions/<id>/`**: un módulo Go y un binario por extensión (`git`, `git-history`). Dependen del SDK con un
   `replace … => ../../sdk` en su `go.mod`.
 - **Protocolo:** JSON-RPC 2.0 por stdin/stdout, al estilo LSP. UI **declarativa**: la extensión manda datos y
   Creative-ink los pinta con sus propios componentes.
@@ -95,7 +95,7 @@ Las hace cumplir `.claude/settings.json`. Aun así, respétalas aunque un permis
 4. Idioma de comunicación: **español**. Código, identificadores y comentarios técnicos: **inglés**. Los mensajes
    para el usuario que manda una extensión (títulos, errores, salida de `ci`): español.
 5. **Mensajes de commit:** sin `Co-Authored-By` ni ninguna otra atribución a Claude. Prefijo convencional (`feat`,
-   `fix`, `build`, `chore`, `docs`, `test`, `refactor`), ámbito opcional (`sdk`, `git`, `gitlens`, `gobierno`) y
+   `fix`, `build`, `chore`, `docs`, `test`, `refactor`), ámbito opcional (`sdk`, `git`, `git-history`, `gobierno`) y
    mensaje en español.
 6. **Ramas**, tres niveles (como en Creative-ink):
    - **`main`**: estable. Solo recibe `DEV` cuando una etapa está probada con el host.
@@ -125,7 +125,7 @@ Las hace cumplir `.claude/settings.json`. Aun así, respétalas aunque un permis
 - **Tests sin red**, sin `$HOME` real: los repositorios de prueba se crean en `t.TempDir()` con git aislado
   (`GIT_CONFIG_GLOBAL` a un archivo temporal, `GIT_CONFIG_NOSYSTEM=1`, `HOME` temporal y la identidad con `-c`).
 
-## Gotchas de git (`sdk/gitexec`, extensiones `git` y `gitlens`)
+## Gotchas de git (`sdk/gitexec`, extensiones `git` y `git-history`)
 Todo git pasa por `sdk/gitexec`. Ninguna extensión llama a `exec.Command("git", …)` directamente.
 - **Sin shell**, nunca. El binario es la ruta absoluta que da el host en `initialize` (`binaries.git`), nunca una
   búsqueda en `PATH`.
@@ -136,8 +136,12 @@ Todo git pasa por `sdk/gitexec`. Ninguna extensión llama a `exec.Command("git",
   repositorio clonado o descomprimido puede ejecutar código por fsmonitor, por los filtros y textconv de
   `.gitattributes` o por los hooks. También `--no-pager` y `-c core.quotePath=false`.
 - **Hooks solo en carpetas de confianza.** El host pasa el estado de confianza (`workspace.trust`). Si no es
-  `trusted`, `gitexec` añade `-c core.hooksPath=<os.DevNull>`. (Riesgos restantes del `.git/config` local de un
-  repositorio sin confianza: MAP §7, duda 1.)
+  `trusted`, `gitexec` añade `-c core.hooksPath=<os.DevNull>`.
+- **Filtro de confianza del `.git/config` local** (decisión 2026-12-23, MAP §4.1). Si la carpeta no es `trusted` y su
+  configuración local tiene claves peligrosas (`filter.*`, `core.sshCommand`, `credential.*`, `gpg.*`, `include.*`…,
+  lista completa en MAP §4.1), `gitexec` solo permite `rev-parse`, `log`, `show`, `diff-tree`, `ls-files` y leer
+  `config`; todo lo demás (también `status`, `diff` y `blame --contents`, que pueden ejecutar filtros) devuelve
+  `NotTrusted` (`-32003`) hasta que el usuario confíe.
 - **`GIT_TERMINAL_PROMPT=0`** siempre, y el entorno sin `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
   `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_EXTERNAL_DIFF` ni `GIT_EXEC_PATH` heredados.
 - **Revisiones:** solo hashes completos (40 o 64 hexadecimales) que salieron de la salida de git, o constantes

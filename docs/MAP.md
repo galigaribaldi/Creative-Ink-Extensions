@@ -26,7 +26,7 @@ Creative-Ink-Extensions/
     ├── git/                      ← módulo …/extensions/git: "Git Default" (§4.2)
     │   ├── extension.json
     │   └── main.go, internal/…
-    └── gitlens/                  ← módulo …/extensions/gitlens: blame, historial, revisiones (§4.3)
+    └── git-history/              ← módulo …/extensions/git-history ("Historial de Git"): blame, historial, revisiones (§4.3)
         ├── extension.json
         └── main.go, internal/…
 ```
@@ -39,7 +39,7 @@ commit). Directiva `go 1.26.0` en todos los módulos (la de Creative-ink).
 ```
 <UserConfigDir>/creative-ink/plugins/<id>/
 ├── extension.json
-└── bin/<GOOS>-<GOARCH>/<ejecutable>       ← p. ej. bin/darwin-arm64/creative-ink-git, bin/windows-amd64/creative-ink-git.exe
+└── bin/<GOOS>-<GOARCH>/<ejecutable>       ← p. ej. bin/darwin-arm64/creative-ink-git, bin/windows-amd64/creative-ink-git.exe, bin/darwin-universal/creative-ink-git
 ```
 
 ## 2. Paquetes del SDK
@@ -102,7 +102,8 @@ commit). Directiva `go 1.26.0` en todos los módulos (la de Creative-ink).
             "darwin/amd64": "bin/darwin-amd64/creative-ink-git",
             "linux/amd64":  "bin/linux-amd64/creative-ink-git",
             "linux/arm64":  "bin/linux-arm64/creative-ink-git",
-            "windows/amd64":"bin/windows-amd64/creative-ink-git.exe" },
+            "windows/amd64":"bin/windows-amd64/creative-ink-git.exe",
+            "darwin/universal": "bin/darwin-universal/creative-ink-git" },
   "capabilities": { "workspace": "write", "exec": ["git"], "network": true },
   "activation": ["workspaceContains:.git", "onView:git.changes", "onCommand:git"],
   "contributes": {
@@ -112,12 +113,15 @@ commit). Directiva `go 1.26.0` en todos los módulos (la de Creative-ink).
                        "titleActions": ["git.commit", "git.sync", "git.refresh"] } ],
     "commands":    [ { "id": "git.commit", "title": "Commit", "icon": "check",
                        "ci": { "name": "commit", "usage": "ci git commit", "description": "…" } } ],
-    "decorations": [ { "id": "gitlens.blame", "kind": "line" } ],
+    "decorations": [],
     "configuration": [ { "key": "plugin.git.autoRefresh", "type": "bool", "default": true,
                          "scopes": ["user"], "description": "…" } ]
   } }
 ```
-- `main`: rutas **relativas** a la carpeta instalada, sin `..`, sin symlinks que salgan de ella. Claves `GOOS/GOARCH`.
+- `main`: rutas **relativas** a la carpeta instalada, sin `..`, sin symlinks que salgan de ella. Claves `GOOS/GOARCH`
+  y, en macOS, también `darwin/universal` (binario universal hecho con `lipo` al empaquetar). Se publican **las dos
+  formas** (decisión 2026-12-23): el host elige la clave exacta `GOOS/GOARCH` y, si no está, `darwin/universal`.
+- `decorations` (ejemplo en §4.3: `git-history.blame`, `kind: "line"`).
 - `activation`: `onStartup`, `workspaceContains:<nombre en la raíz>`, `onView:<viewId>`, `onCommand:<extId>`
   (cualquier `ci <extId> …`), `onDecoration:<id>`.
 - Comandos: `id` = `<extId>.<nombre>`; `ci.name` es el subcomando de `ci <extId> <name>`; los comandos sin `ci` solo
@@ -136,7 +140,11 @@ El host mantiene la lista definitiva (H1); `manifest.Validate` usa la copia del 
 | `workspace` | `none`, `read`, `write` | `workspace.root` en `initialize`; con `write`, la extensión puede crear/cambiar archivos del proyecto (git lo hace) |
 | `exec` | lista de nombres de binario (`git`) | el host resuelve cada uno con `system.FindBinary` y pasa su ruta absoluta en `binaries`; nada más |
 | `network` | `true`/`false` | declaración (git push/pull usan la red) |
-- **Al instalar** (`ci plugins install`), el host muestra nombre, editor, versión y capacidades en texto plano; el
+- **Orígenes de instalación** (decisión 2026-12-23): **los dos**, carpeta o zip local y URL `https://`. La vía
+  **predeterminada es la consola**: `ci plugins install <carpeta|zip|https-URL>` en la Terminal CI (una UI de
+  instalación puede llegar después y usaría el mismo código). Una URL se descarga a una carpeta temporal y sigue el
+  mismo camino que un zip local (extracción segura, validación, consentimiento); la firma sigue abierta (§7).
+- **Al instalar**, el host muestra nombre, editor, versión y capacidades en texto plano; el
   usuario acepta o no. Se guarda en la configuración **del usuario** el consentimiento ligado al **SHA-256 del
   manifiesto y del ejecutable**; si cambian (actualización), se vuelve a preguntar.
 - **No es un sandbox:** el proceso corre con los permisos del usuario. El host solo garantiza lo que pasa por él
@@ -177,10 +185,10 @@ El host mantiene la lista definitiva (H1); `manifest.Validate` usa la copia del 
 host ~300 ms, solo con el editor quieto).
 ```json
 // params
-{ "decorationId": "gitlens.blame", "path": "capitulos/informe.tex", "version": 17,
+{ "decorationId": "git-history.blame", "path": "capitulos/informe.tex", "version": 17,
   "text": "…(solo si esta versión no se mandó ya a esta extensión)…", "lines": [41] }
 // resultado
-{ "items": [ { "line": 41, "text": "Ana, hace 3 días • corrige tabla", "tooltip": "…", "command": "gitlens.openCommit",
+{ "items": [ { "line": 41, "text": "Ana, hace 3 días • corrige tabla", "tooltip": "…", "command": "git-history.openCommit",
                "data": { "commit": "<sha>" } } ] }
 ```
 `path` es relativa a la carpeta abierta; `line` empieza en 0. Si la extensión no tiene en caché esa `version`, responde
@@ -253,6 +261,7 @@ parámetros, `-32603` interno) y `-32800` *RequestCancelled* (LSP). Propios del 
 | Fecha | `protocolVersion` | Cambio | Sprint |
 |---|---|---|---|
 | 2026-12-22 | 0 | Diseño inicial (este documento) | E0 (arranque) |
+| 2026-12-23 | 0 | Decisiones del usuario: `darwin/universal` en `main`, instalación por URL, filtro de confianza (`-32003` en más operaciones), `gitlens` → `git-history`. Sin código todavía: no sube la versión | E0 |
 
 ## 4. Contratos
 
@@ -284,6 +293,21 @@ sin las `GIT_*` de CLAUDE.md, con `GIT_TERMINAL_PROMPT=0`. Subcomandos permitido
 `diff-tree`, `show`, `log`, `blame`, `rev-parse`, `ls-files`, `add`, `restore`, `rm` (solo con `--cached`), `commit`,
 `pull`, `push`, `init`, `config` (solo `--get`/`--get-regexp`/`--list` de lectura).
 
+**Filtro de confianza del `.git/config` local (decisión 2026-12-23).** Si `Trust` no es `trusted`, antes del primer
+`Run` (y otra vez si cambia `.git/config`, `workspace/didChangeFiles` con `git: true`) `gitexec` lee
+`config --local --no-includes --name-only --list` (y `--worktree` si `extensions.worktreeConfig` está activo). Claves
+**peligrosas** (sin distinguir mayúsculas): `filter.*`, `core.sshCommand`, `core.askPass`, `core.gitProxy`,
+`core.alternateRefsCommand`, `credential.*`, `gpg.*`, `commit.gpgSign`, `tag.gpgSign`, `remote.*.uploadpack`,
+`remote.*.receivepack`, `protocol.*`, `include.*`, `includeIf.*` y `extensions.worktreeConfig`. Si hay alguna:
+- se permiten solo los subcomandos que no pueden ejecutarlas: `rev-parse`, `log`, `show` (sin `--textconv`),
+  `diff-tree`, `ls-files` y la lectura de `config`;
+- todo lo demás (`status`, `blame --contents`, `diff`, `add`, `restore`, `rm --cached`, `commit`, `pull`, `push`)
+  devuelve `NotTrusted` (`-32003`) con un mensaje que nombra las claves y dice cómo confiar (`ci trust add`);
+- al pasar a `trusted` (`workspace/didChangeTrust`) se levanta el bloqueo.
+Un clon normal no trae `.git/config`, así que en la práctica afecta a carpetas copiadas o descomprimidas. `Discover`
+(`rev-parse --show-toplevel`) siempre está permitido. La configuración global y del sistema del usuario no se filtra
+(es suya).
+
 ### 4.2 Extensión `git` ("Git Default", como Source Control de VS Code)
 **Capacidades:** `workspace: write`, `exec: ["git"]`, `network: true`. **Activación:** `workspaceContains:.git`,
 `onView:git.changes`, `onCommand:git`.
@@ -295,8 +319,8 @@ sin las `GIT_*` de CLAUDE.md, con `GIT_TERMINAL_PROMPT=0`. Subcomandos permitido
 | Unstage | `restore --staged -- <rutas>`; sin HEAD: `rm --cached -- <rutas>` | `git.unstage`, `git.unstageAll` |
 | Commit | `commit -F -` (mensaje por stdin; vacío → error sin llamar a git) | caja `input` de la vista + `git.commit`; `ci git commit "<mensaje>"` |
 | Sync | `pull --ff-only` y, si va bien, `push` | `git.sync` con `$/progress`; credenciales, sin upstream o no ff → `-32007` |
-| Diff | izquierda `show HEAD:./<ruta>` (vacío si no existe en HEAD); derecha: el archivo del disco (cambios) o `show :./<ruta>` (preparados) | clic en un archivo → `window/showDiff` |
-| `ci git init` | `init` en la carpeta abierta (falla si ya está dentro de un repositorio) y `.gitignore` de LaTeX con `O_CREATE\|O_EXCL` (si existe, no se toca y se dice) | solo Terminal CI |
+| Diff (decidido 2026-12-23: siempre contra HEAD) | "Cambios" y "Sin seguimiento": HEAD ↔ disco; "Preparados": HEAD ↔ índice. Izquierda `show HEAD:./<ruta>` (vacía si no existe en HEAD o no hay HEAD); derecha: el archivo del disco o `show :./<ruta>` | clic en un archivo → `window/showDiff` |
+| `ci git init` | `init` **sin `-b`** (respeta `init.defaultBranch` del usuario; decidido 2026-12-23) en la carpeta abierta (falla si ya está dentro de un repositorio) y `.gitignore` de LaTeX con `O_CREATE\|O_EXCL` (si existe, no se toca y se dice) | solo Terminal CI |
 | Refrescar | `workspace/didChangeFiles` (debounce) y `git.refresh` | `view/didChange` |
 
 Comandos `ci`: `ci git status`, `ci git init`, `ci git stage <ruta>…`, `ci git unstage <ruta>…`,
@@ -304,29 +328,42 @@ Comandos `ci`: `ci git status`, `ci git init`, `ci git stage <ruta>…`, `ci git
 y se convierten a relativas a la raíz del repositorio antes de validarlas.
 **Fuera de v0:** descartar cambios (destructivo), ramas, stash, resolver conflictos, submódulos.
 
-### 4.3 Extensión `gitlens` (blame, historial y revisiones; solo lectura)
+### 4.3 Extensión `git-history` ("Historial de Git": blame, historial y revisiones; solo lectura)
+Antes `gitlens` (nombre de un producto de terceros): renombrada el 2026-12-23, **misma funcionalidad**. Comandos
+`ci git-history …`, claves `plugin.git-history.*`, binario `creative-ink-git-history`. Con el filtro de confianza (§4.1)
+activo, el blame no está disponible; el historial y el navegador de revisiones, sí.
+
 **Capacidades:** `workspace: read`, `exec: ["git"]`, `network: false`. **Activación:** `workspaceContains:.git`,
-`onDecoration:gitlens.blame`, `onView:gitlens.history`, `onView:gitlens.revisions`.
+`onDecoration:git-history.blame`, `onView:git-history.history`, `onView:git-history.revisions`.
 
 | Función | git (vía `gitexec`) | UI |
 |---|---|---|
-| Blame de la línea actual | `blame --incremental --contents - -- <ruta>` con el texto del editor por stdin; caché por (ruta, SHA-256 del texto, HEAD); las líneas nuevas salen como "Sin commit" | `decorations/line` (`gitlens.blame`) |
-| Historial del archivo activo | `log -z --follow --format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s --name-status -- <ruta>`, páginas de 50 (`--max-count`, `--skip`) | vista lista `gitlens.history` (sigue a `editor/didChangeActive`) |
+| Blame de la línea actual | `blame --incremental --contents - -- <ruta>` con el texto del editor por stdin; caché por (ruta, SHA-256 del texto, HEAD); las líneas nuevas salen como "Sin commit" | `decorations/line` (`git-history.blame`) |
+| Historial del archivo activo | `log -z --follow --format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s --name-status -- <ruta>`, páginas de 50 (`--max-count`, `--skip`) | vista lista `git-history.history` (sigue a `editor/didChangeActive`) |
 | Abrir una revisión del archivo | `show <sha>^:./<ruta-antes>` y `show <sha>:./<ruta>` (rutas de `--name-status`, por los renombrados; commit raíz: izquierda vacía) | `window/showDiff` |
-| Navegador de revisiones | `log -z --format=… --max-count=50 --skip=N` de HEAD; al expandir: `diff-tree --root -r -z -M --name-status <sha>` | vista árbol `gitlens.revisions`: commits → archivos → diff |
+| Navegador de revisiones | `log -z --format=… --max-count=50 --skip=N` de HEAD; al expandir: `diff-tree --root -r -z -M --name-status <sha>` | vista árbol `git-history.revisions`: commits → archivos → diff |
 | Detalle de un commit | `show --no-patch --format=… <sha>` | `window/showText` |
 Solo hashes completos que salieron de git (`ValidateRevision`). Nada escribe en el repositorio.
 
 ## 5. Coordinación con Creative-ink
 
-### 5.1 Plan por sprints (propuesta; el programador decide cómo encaja con los S<n> de Creative-ink)
-| Sprint | Este repositorio | Creative-ink (host) |
-|---|---|---|
-| **E0** | ✅ Gobierno y diseño del protocolo v0 (este documento) | Lee el buzón; planifica H1–H16 |
-| **E1** | `DEV-feat-SDK-protocolo`: `protocol`, `manifest`, `jsonrpc`, `extension`, `fakehost`, `gitexec` + tests | H1–H7 (descubrimiento, instalación, ciclo de vida, transporte, timeouts, entorno, confianza) contra el commit fijo de E1 |
-| **E2** | `extensions/git` | H8, H10, H11, H12, H13, H14 (vistas, diff, `ci <ext>`, claves, mensajes y terminal, eventos) |
-| **E3** | `extensions/gitlens` | H9 (decoraciones de línea) |
-| **E4** | Empaquetado por SO, `ci plugins install` de punta a punta, auditoría cruzada | Integración en `main` de los dos |
+### 5.1 Plan por sprints
+**Ids independientes, ligados por sprint (decisión 2026-12-23).** Este repositorio numera sus sprints `E<n>`;
+Creative-ink conserva los suyos `S<n>`. Ninguno renumera al otro. El vínculo se escribe en dos sitios y nada más:
+- en la columna **"Vínculo"** de esta tabla (`E1 ↔ S4`), que rellena el programador al planificar;
+- en la columna **"Sprint"** del buzón (§6), con la forma `E<n> ↔ S<m>`: el `E` dice cuándo entrega este
+  repositorio el SDK que hace falta y el `S`, cuándo lo implementa el host.
+Un `E<n>` puede vincularse con varios `S<m>` (o al revés). El **cierre de un `E<n>`** es el punto de
+sincronización: auditoría (§5.2), commit fijo nuevo (§5.3) y aviso a Creative-ink de las `H<n>` vinculadas, que pasan
+a `en curso (S<m>)`. Los encargos de Codex llevan el `E` en el id (`E1-03-sdk`).
+
+| Sprint | Vínculo | Este repositorio | Creative-ink (host) |
+|---|---|---|---|
+| **E0** | — | ✅ Gobierno y diseño del protocolo v0 (este documento) | Lee el buzón; planifica H1–H16 |
+| **E1** | `E1 ↔ S?` | `DEV-feat-SDK-protocolo`: `protocol`, `manifest`, `jsonrpc`, `extension`, `fakehost`, `gitexec` (con el filtro de confianza) + tests | H1–H7, H15, H16 (descubrimiento, instalación, ciclo de vida, transporte, timeouts, entorno, confianza, commit fijo) |
+| **E2** | `E2 ↔ S?` | `extensions/git` | H8, H10–H14 (vistas, diff, `ci <ext>`, claves, mensajes y terminal, eventos) |
+| **E3** | `E3 ↔ S?` | `extensions/git-history` | H9 (decoraciones de línea) |
+| **E4** | `E4 ↔ S?` | Empaquetado por SO (binarios por arquitectura y universal de macOS), instalación por consola desde carpeta, zip y URL de punta a punta, auditoría cruzada | Integración en `main` de los dos |
 
 ### 5.2 Auditoría
 Al cerrar cada sprint (skill `codex-delegate` §4): `gofmt`/`vet` (darwin, linux, windows)/`test -race` en cada
@@ -352,37 +389,42 @@ responde con el id. Estado: `abierta` → `en curso (sprint)` → `entregada (co
 
 | Id | Sprint | Solicitud | Estado |
 |----|--------|-----------|--------|
-| H1 | E1 | **Descubrimiento y manifiesto:** leer `<UserConfigDir>/creative-ink/plugins/*/extension.json` (nunca de un proyecto ni del repositorio central) con `sdk/manifest.Load`/`Validate`; rechazar ids reservados o repetidos y `main` fuera de la carpeta o con symlinks que salgan; elegir el ejecutable por `GOOS/GOARCH`; `ci plugins list` e `info <id>` | abierta |
-| H2 | E1 | **Instalación y consentimiento:** `ci plugins install <carpeta\|zip>` (extracción segura, sin symlinks), mostrar capacidades en texto plano y pedir aceptación; guardar en la capa del usuario el consentimiento ligado al SHA-256 del manifiesto y del ejecutable (si cambian, volver a preguntar); `ci plugins remove\|enable\|disable <id>`; comprobar `requires.creativeInk` | abierta |
-| H3 | E1 | **Ciclo de vida (§3.2):** activación perezosa por `activation`, un proceso por extensión y ventana, `initialize`/`initialized`/`shutdown`/`exit`, cierre de stdin, relanzar con espera y desactivar tras 3 caídas en 3 min; stderr acotado a 256 KiB | abierta |
-| H4 | E1 | **Transporte y versión (§3.1, §3.10):** `sdk/jsonrpc` con `Content-Length` y límite de 8 MiB; `protocolVersion` exacto (`0`); con otro valor, desactivar con aviso claro | abierta |
-| H5 | E1 | **Timeouts y cancelación (§3.9):** plazos por método, `$/cancelRequest` desde la UI y con Ctrl+C en la Terminal CI, y **`system.KillTreeOnCancel`** sobre el proceso de la extensión (árbol entero: git, ssh, ayudantes de credenciales); en Windows, `taskkill /T` o Job Object | abierta |
-| H6 | E1 | **Entorno y binarios (§3.5):** `cwd` = carpeta abierta; entorno con `ToolPATH()` y sin `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`/`GIT_CONFIG_PARAMETERS`/`GIT_CONFIG_COUNT`/`GIT_EXTERNAL_DIFF`/`GIT_EXEC_PATH`; resolver con `system.FindBinary` **solo** los binarios de `capabilities.exec` aceptados y pasarlos en `binaries` | abierta |
-| H7 | E1 | **Estado de confianza:** `workspace.trust` (`trusted\|untrusted\|restricted`, de `core.GetTrustStatus`) en `initialize` y `workspace/didChangeTrust` tras `TrustProject`/`UntrustProject`/`ci trust` | abierta |
-| H8 | E2 | **Vistas lista/árbol (§3.6):** panel en la Sidebar con icono en la ActionBar, `view/getChildren` perezoso, `view/didChange` con debounce, caja `input` (no se guarda), acciones de título y de elemento, `data` opaco devuelto sin tocar, iconos y tonos del conjunto fijo, **solo texto plano** (nada de `{@html}`) | abierta |
-| H9 | E3 | **Decoraciones de línea (§3.6):** `decorations/line` al cambiar la línea del cursor (debounce ~300 ms, editor quieto), `text` solo si esa versión no se mandó ya (y reintento tras `-32004`), widget atenuado de CodeMirror al final de la línea con tooltip de texto plano y clic → `command/execute` | abierta |
-| H10 | E2 | **Texto y diff de solo lectura:** `window/showText` y `window/showDiff` con `@codemirror/merge` en pestañas sin archivo detrás (nunca autoguardadas ni asociadas a una ruta), límite de 8 MiB | abierta |
-| H11 | E2 | **Comandos `ci <ext> …`:** registrar los `commands[].ci` del manifiesto en el registro de `internal/ci` (help, guide, Tab), `command/execute` con `source: "ci"` y `argv` ya sin comillas, salida pintada como texto plano con su `kind`, `progressToken`/`$/progress` y Ctrl+C | abierta |
-| H12 | E2 | **Claves `plugin.<id>.*`:** registrar en `internal/config` las `configuration` del manifiesto (tipos y `scopes`; `ci config` las ve), mandar los valores en `initialize` y `workspace/didChangeConfiguration` al cambiar | abierta |
-| H13 | E2 | **Mensajes y terminal:** `window/showMessage` con acciones; `window/openTerminal` (y la acción de `-32007`) pregunta y abre la **Terminal PTY** en la carpeta abierta **sin escribir nada en ella** | abierta |
-| H14 | E2 | **Eventos:** `workspace/didChangeFiles` desde fsnotify (debounce) con `git: true` al cambiar `.git/HEAD`, `.git/index` o `.git/refs` (vigilando solo esos archivos, respetando los límites de kqueue) y al guardar; `editor/didChangeActive` con documento y línea (debounce) | abierta |
-| H15 | E1 | **Commit fijo del SDK (§5.3):** `../../Creative-Ink-Extensions-pin/sdk` en el `go.work` de `creative-ink/`; el host solo importa `protocol`, `manifest`, `jsonrpc` y `fakehost` (nunca `gitexec`) | abierta |
-| H16 | E1 | **Ids reservados (§3.4):** mantener la lista de nombres de `ci` del host y avisar aquí cuando añada uno (para copiarlo a `sdk/manifest`) | abierta |
+| H1 | E1 ↔ S? | **Descubrimiento y manifiesto:** leer `<UserConfigDir>/creative-ink/plugins/*/extension.json` (nunca de un proyecto ni del repositorio central) con `sdk/manifest.Load`/`Validate`; rechazar ids reservados o repetidos y `main` fuera de la carpeta o con symlinks que salgan; elegir el ejecutable por `GOOS/GOARCH` exacto y, en macOS, si no está, `darwin/universal`; `ci plugins list` e `info <id>` | abierta |
+| H2 | E1 ↔ S? | **Instalación y consentimiento:** por consola (vía predeterminada) `ci plugins install <carpeta\|zip\|https-URL>`; una URL se descarga a una carpeta temporal (solo `https://`, sin usuario ni contraseña, tamaño acotado, `http.ProxyFromEnvironment`) y sigue el camino del zip (extracción segura, sin symlinks), mostrar capacidades en texto plano y pedir aceptación; guardar en la capa del usuario el consentimiento ligado al SHA-256 del manifiesto y del ejecutable (si cambian, volver a preguntar); `ci plugins remove\|enable\|disable <id>`; comprobar `requires.creativeInk` | abierta |
+| H3 | E1 ↔ S? | **Ciclo de vida (§3.2):** activación perezosa por `activation`, un proceso por extensión y ventana, `initialize`/`initialized`/`shutdown`/`exit`, cierre de stdin, relanzar con espera y desactivar tras 3 caídas en 3 min; stderr acotado a 256 KiB | abierta |
+| H4 | E1 ↔ S? | **Transporte y versión (§3.1, §3.10):** `sdk/jsonrpc` con `Content-Length` y límite de 8 MiB; `protocolVersion` exacto (`0`); con otro valor, desactivar con aviso claro | abierta |
+| H5 | E1 ↔ S? | **Timeouts y cancelación (§3.9):** plazos por método, `$/cancelRequest` desde la UI y con Ctrl+C en la Terminal CI, y **`system.KillTreeOnCancel`** sobre el proceso de la extensión (árbol entero: git, ssh, ayudantes de credenciales); en Windows, `taskkill /T` o Job Object | abierta |
+| H6 | E1 ↔ S? | **Entorno y binarios (§3.5):** `cwd` = carpeta abierta; entorno con `ToolPATH()` y sin `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`/`GIT_CONFIG_PARAMETERS`/`GIT_CONFIG_COUNT`/`GIT_EXTERNAL_DIFF`/`GIT_EXEC_PATH`; resolver con `system.FindBinary` **solo** los binarios de `capabilities.exec` aceptados y pasarlos en `binaries` | abierta |
+| H7 | E1 ↔ S? | **Estado de confianza:** `workspace.trust` (`trusted\|untrusted\|restricted`, de `core.GetTrustStatus`) en `initialize` y `workspace/didChangeTrust` tras `TrustProject`/`UntrustProject`/`ci trust` | abierta |
+| H8 | E2 ↔ S? | **Vistas lista/árbol (§3.6):** panel en la Sidebar con icono en la ActionBar, `view/getChildren` perezoso, `view/didChange` con debounce, caja `input` (no se guarda), acciones de título y de elemento, `data` opaco devuelto sin tocar, iconos y tonos del conjunto fijo, **solo texto plano** (nada de `{@html}`) | abierta |
+| H9 | E3 ↔ S? | **Decoraciones de línea (§3.6):** `decorations/line` al cambiar la línea del cursor (debounce ~300 ms, editor quieto), `text` solo si esa versión no se mandó ya (y reintento tras `-32004`), widget atenuado de CodeMirror al final de la línea con tooltip de texto plano y clic → `command/execute` | abierta |
+| H10 | E2 ↔ S? | **Texto y diff de solo lectura:** `window/showText` y `window/showDiff` con `@codemirror/merge` en pestañas sin archivo detrás (nunca autoguardadas ni asociadas a una ruta), límite de 8 MiB | abierta |
+| H11 | E2 ↔ S? | **Comandos `ci <ext> …`:** registrar los `commands[].ci` del manifiesto en el registro de `internal/ci` (help, guide, Tab), `command/execute` con `source: "ci"` y `argv` ya sin comillas, salida pintada como texto plano con su `kind`, `progressToken`/`$/progress` y Ctrl+C | abierta |
+| H12 | E2 ↔ S? | **Claves `plugin.<id>.*`:** registrar en `internal/config` las `configuration` del manifiesto (tipos y `scopes`; `ci config` las ve), mandar los valores en `initialize` y `workspace/didChangeConfiguration` al cambiar | abierta |
+| H13 | E2 ↔ S? | **Mensajes y terminal:** `window/showMessage` con acciones; `window/openTerminal` (y la acción de `-32007`) pregunta y abre la **Terminal PTY** en la carpeta abierta **sin escribir nada en ella** | abierta |
+| H14 | E2 ↔ S? | **Eventos:** `workspace/didChangeFiles` desde fsnotify (debounce) con `git: true` al cambiar `.git/HEAD`, `.git/index` o `.git/refs` (vigilando solo esos archivos, respetando los límites de kqueue) y al guardar; `editor/didChangeActive` con documento y línea (debounce) | abierta |
+| H15 | E1 ↔ S? | **Commit fijo del SDK (§5.3):** `../../Creative-Ink-Extensions-pin/sdk` en el `go.work` de `creative-ink/`; el host solo importa `protocol`, `manifest`, `jsonrpc` y `fakehost` (nunca `gitexec`) | abierta |
+| H16 | E1 ↔ S? | **Ids reservados (§3.4):** mantener la lista de nombres de `ci` del host y avisar aquí cuando añada uno (para copiarlo a `sdk/manifest`) | abierta |
 
-## 7. Dudas abiertas
-1. **`.git/config` de un repositorio sin confianza.** Con `core.fsmonitor=false`, `--no-ext-diff`, `--no-textconv` y
-   hooks desactivados quedan vías locales: `filter.<x>.clean/smudge/process` (se ejecutan en `add` y a veces en
-   `status`), `core.sshCommand`, `credential.helper`, `core.askPass`, `gpg.program`/`commit.gpgSign`. Un clon normal no
-   trae `.git/config`, pero un zip o una carpeta copiada sí. Propuesta: si la carpeta no es `trusted`, `gitexec` lee
-   `config --local --list` y, si hay alguna de esas claves, las operaciones que escriben (`add`, `commit`, `pull`,
-   `push`) devuelven `-32003` hasta que el usuario confíe. ¿Se acepta?
-2. **Semántica del diff:** propongo HEAD ↔ disco para "Cambios" y HEAD ↔ índice para "Preparados" (pediste "diff
-   contra HEAD"). VS Code usa índice ↔ disco para "Cambios". ¿Cuál?
-3. **`ci git init`:** ¿`git init` sin `-b` (respeta `init.defaultBranch` del usuario) o siempre `-b main`?
-4. **macOS:** ¿dos binarios (`darwin/arm64` y `darwin/amd64`) o uno universal con `lipo` al empaquetar?
-5. **Instalación en v1:** ¿solo desde una carpeta o zip local, o también desde una URL/catálogo? ¿Firma de las
-   extensiones oficiales (como el catálogo de Memorandum-tex, Ed25519)?
-6. **Nombre "gitlens":** es el nombre de un producto de terceros. ¿Otro id/nombre visible (p. ej. `history`, "Historial
-   de git")?
-7. **Sprints:** ¿los E<n> de aquí van sincronizados con los S<n> de Creative-ink (p. ej. E1 = S3) o por separado?
-8. **Licencia** del SDK y de las extensiones (en Creative-ink sigue pendiente).
+## 7. Decisiones del usuario (2026-12-23) y dudas abiertas
+
+### Decisiones (respuestas a las dudas del arranque)
+1. **Filtro de confianza del `.git/config` local:** sí (§4.1).
+2. **Diff siempre contra HEAD:** "Cambios" HEAD ↔ disco; "Preparados" HEAD ↔ índice (§4.2).
+3. **`ci git init` sin `-b`** (§4.2).
+4. **macOS: las dos formas**, binarios por arquitectura y universal; el host prefiere el exacto (§3.3).
+5. **Instalación: las dos vías**, local (carpeta o zip) y URL; la **predeterminada es la consola** (§3.5, H2).
+6. **`gitlens` → `git-history`** ("Historial de Git"), con la misma funcionalidad (§4.3). El nombre puede cambiar
+   otra vez antes de E3 sin tocar el protocolo.
+7. **Sprints con ids independientes** (`E<n>` aquí, `S<n>` en Creative-ink), ligados por la columna "Vínculo" y el
+   buzón (§5.1).
+
+### Dudas abiertas
+1. **Firma de las extensiones** (sobre todo las instaladas desde una URL): ¿Ed25519 obligatoria para las oficiales,
+   como el catálogo de Memorandum-tex? ¿Y las de terceros, "sin firma" con aviso?
+2. **Licencia** del SDK y de las extensiones (en Creative-ink sigue pendiente).
+3. **Las capacidades no son un sandbox** (§3.5): el proceso corre con los permisos del usuario. ¿Aceptable para la v1?
+4. **Interpretación de las decisiones 4 y 5:** entendí "ambos" como "publicar las dos formas" (4) y "aceptar los dos
+   orígenes" (5), y "predeterminada desde consola" como que la instalación se hace por `ci plugins install` (una UI
+   llegaría después). Si querías decir otra cosa (p. ej. que por defecto se instala desde una carpeta local), dilo y
+   se ajusta antes de E1.

@@ -66,7 +66,7 @@ Opcional: `-c model_reasoning_effort="high"` para lo delicado (transporte, cance
 ## 4. Al cerrar el sprint (una vez, sobre `git diff <base>..HEAD`)
 1. Lee **solo** los informes del sprint.
 2. `git diff --stat <base>..HEAD`: áreas de cada rol, archivos prohibidos.
-3. Verifica tú, **en cada módulo** (`sdk/`, `extensions/git/`, `extensions/gitlens/`):
+3. Verifica tú, **en cada módulo** (`sdk/`, `extensions/git/`, `extensions/git-history/`):
    `gofmt -l .` · `go vet ./...` · `GOOS=linux go vet ./...` · `GOOS=windows go vet ./...` · `go test -race ./...`.
 4. Segunda opinión independiente (antes de leer código tú):
    ```bash
