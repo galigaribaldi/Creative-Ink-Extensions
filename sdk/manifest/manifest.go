@@ -16,6 +16,9 @@ import (
 
 var Reserved = []string{"help", "compile", "clean", "config", "trust", "guide", "status", "terminal", "templates", "plugins", "ci", "creative-ink", "core", "system"}
 var idPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
+var execPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+var ciNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+var mainKeyPattern = regexp.MustCompile(`^(darwin|linux|windows)/(amd64|arm64)$`)
 
 type Manifest struct {
 	ManifestVersion int                   `json:"manifestVersion"`
@@ -130,13 +133,31 @@ func (m *Manifest) Validate() error {
 			add("id reservado")
 		}
 	}
+	for field, value := range map[string]string{"name": m.Name, "version": m.Version, "publisher": m.Publisher} {
+		if value == "" {
+			add("campo obligatorio vacío: " + field)
+		}
+	}
 	if len(m.Main) == 0 {
 		add("main vacío")
 	}
 	for k, p := range m.Main {
+		if k != "darwin/universal" && !mainKeyPattern.MatchString(k) {
+			add("clave main inválida: " + k)
+		}
 		if !validPath(p) {
 			add("ruta main inválida: " + k)
 		}
+	}
+	executables := map[string]bool{}
+	for _, name := range m.Capabilities.Exec {
+		if !execPattern.MatchString(name) || strings.Contains(name, "..") {
+			add("capabilities.exec inválido: " + name)
+		}
+		if executables[name] {
+			add("capabilities.exec repetido: " + name)
+		}
+		executables[name] = true
 	}
 	switch m.Capabilities.Workspace {
 	case "none", "read", "write":
@@ -149,18 +170,38 @@ func (m *Manifest) Validate() error {
 		if !strings.HasPrefix(c.ID, m.ID+".") || len(c.ID) <= len(m.ID)+1 {
 			add("id de comando inválido: " + c.ID)
 		}
+		if commands[c.ID] {
+			add("id de comando repetido: " + c.ID)
+		}
 		commands[c.ID] = true
+		if c.Title == "" {
+			add("title de comando vacío: " + c.ID)
+		}
 		if c.Icon != "" && !protocol.ValidIcon(c.Icon) {
 			add("icono inválido: " + c.Icon)
 		}
 		if c.CI != nil {
+			if !ciNamePattern.MatchString(c.CI.Name) {
+				add("ci.name inválido: " + c.CI.Name)
+			}
 			if names[c.CI.Name] {
 				add("ci.name repetido: " + c.CI.Name)
 			}
 			names[c.CI.Name] = true
 		}
 	}
+	views := map[string]bool{}
 	for _, v := range m.Contributes.Views {
+		if !strings.HasPrefix(v.ID, m.ID+".") || len(v.ID) <= len(m.ID)+1 {
+			add("id de vista inválido: " + v.ID)
+		}
+		if views[v.ID] {
+			add("id de vista repetido: " + v.ID)
+		}
+		views[v.ID] = true
+		if v.Title == "" {
+			add("title de vista vacío: " + v.ID)
+		}
 		if v.Kind != "list" && v.Kind != "tree" {
 			add("kind de vista inválido: " + v.ID)
 		}
@@ -179,7 +220,25 @@ func (m *Manifest) Validate() error {
 			}
 		}
 	}
+	decorations := map[string]bool{}
+	for _, d := range m.Contributes.Decorations {
+		if !strings.HasPrefix(d.ID, m.ID+".") || len(d.ID) <= len(m.ID)+1 {
+			add("id de decoración inválido: " + d.ID)
+		}
+		if decorations[d.ID] {
+			add("id de decoración repetido: " + d.ID)
+		}
+		decorations[d.ID] = true
+		if d.Kind != "line" {
+			add("kind de decoración inválido: " + d.ID)
+		}
+	}
+	configuration := map[string]bool{}
 	for _, c := range m.Contributes.Configuration {
+		if configuration[c.Key] {
+			add("clave de configuración repetida: " + c.Key)
+		}
+		configuration[c.Key] = true
 		if !strings.HasPrefix(c.Key, "plugin."+m.ID+".") || len(c.Key) <= len("plugin."+m.ID+".") {
 			add("clave de configuración inválida: " + c.Key)
 		}
@@ -202,13 +261,10 @@ func (m *Manifest) Validate() error {
 		if a == "onStartup" {
 			continue
 		}
-		ok := false
-		for _, prefix := range []string{"workspaceContains:", "onView:", "onCommand:", "onDecoration:"} {
-			if strings.HasPrefix(a, prefix) && len(a) > len(prefix) {
-				ok = true
-				break
-			}
-		}
+		ok := strings.HasPrefix(a, "workspaceContains:") && len(a) > len("workspaceContains:") ||
+			strings.HasPrefix(a, "onCommand:") && strings.TrimPrefix(a, "onCommand:") == m.ID ||
+			strings.HasPrefix(a, "onView:") && views[strings.TrimPrefix(a, "onView:")] ||
+			strings.HasPrefix(a, "onDecoration:") && decorations[strings.TrimPrefix(a, "onDecoration:")]
 		if !ok {
 			add("activación inválida: " + a)
 		}
@@ -241,6 +297,13 @@ func (m *Manifest) Executable(dir, goos, goarch string) (string, error) {
 	rel, err := filepath.Rel(root, target)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", errors.New("el ejecutable está fuera de la carpeta de la extensión")
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("el ejecutable no es un archivo regular")
 	}
 	return target, nil
 }

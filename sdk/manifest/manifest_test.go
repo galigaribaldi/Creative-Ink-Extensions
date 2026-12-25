@@ -78,6 +78,63 @@ func TestLoad(t *testing.T) {
 		t.Fatal("missing file")
 	}
 }
+
+func TestValidateHardening(t *testing.T) {
+	tests := []struct {
+		name   string
+		want   string
+		change func(*Manifest)
+	}{
+		{"exec slash", "git/x", func(m *Manifest) { m.Capabilities.Exec = []string{"git/x"} }},
+		{"exec backslash", `git\x`, func(m *Manifest) { m.Capabilities.Exec = []string{`git\x`} }},
+		{"exec dot dot", "git..x", func(m *Manifest) { m.Capabilities.Exec = []string{"git..x"} }},
+		{"exec colon", "git:x", func(m *Manifest) { m.Capabilities.Exec = []string{"git:x"} }},
+		{"exec length", strings.Repeat("a", 65), func(m *Manifest) { m.Capabilities.Exec = []string{strings.Repeat("a", 65)} }},
+		{"exec repeated", "git", func(m *Manifest) { m.Capabilities.Exec = []string{"git", "git"} }},
+		{"command repeated", "git.commit", func(m *Manifest) { m.Contributes.Commands = append(m.Contributes.Commands, m.Contributes.Commands[0]) }},
+		{"view repeated", "git.changes", func(m *Manifest) { m.Contributes.Views = append(m.Contributes.Views, m.Contributes.Views[0]) }},
+		{"decoration repeated", "git.blame", func(m *Manifest) {
+			m.Contributes.Decorations = []Decoration{{ID: "git.blame", Kind: "line"}, {ID: "git.blame", Kind: "line"}}
+		}},
+		{"configuration repeated", "plugin.git.autoRefresh", func(m *Manifest) {
+			m.Contributes.Configuration = append(m.Contributes.Configuration, m.Contributes.Configuration[0])
+		}},
+		{"view prefix", "other.view", func(m *Manifest) { m.Contributes.Views[0].ID = "other.view" }},
+		{"decoration prefix", "other.blame", func(m *Manifest) { m.Contributes.Decorations = []Decoration{{ID: "other.blame", Kind: "line"}} }},
+		{"decoration kind", "git.blame", func(m *Manifest) { m.Contributes.Decorations = []Decoration{{ID: "git.blame", Kind: "other"}} }},
+		{"ci name", "Bad", func(m *Manifest) { m.Contributes.Commands[0].CI.Name = "Bad" }},
+		{"ci length", strings.Repeat("a", 33), func(m *Manifest) { m.Contributes.Commands[0].CI.Name = strings.Repeat("a", 33) }},
+		{"main os", "freebsd/amd64", func(m *Manifest) { m.Main["freebsd/amd64"] = "bin/x" }},
+		{"main architecture", "linux/universal", func(m *Manifest) { m.Main["linux/universal"] = "bin/x" }},
+		{"name", "name", func(m *Manifest) { m.Name = "" }},
+		{"version", "version", func(m *Manifest) { m.Version = "" }},
+		{"publisher", "publisher", func(m *Manifest) { m.Publisher = "" }},
+		{"command title", "git.commit", func(m *Manifest) { m.Contributes.Commands[0].Title = "" }},
+		{"view title", "git.changes", func(m *Manifest) { m.Contributes.Views[0].Title = "" }},
+		{"command activation", "onCommand:other", func(m *Manifest) { m.Activation = []string{"onCommand:other"} }},
+		{"view activation", "onView:git.missing", func(m *Manifest) { m.Activation = []string{"onView:git.missing"} }},
+		{"decoration activation", "onDecoration:git.missing", func(m *Manifest) { m.Activation = []string{"onDecoration:git.missing"} }},
+		{"command icon", "invalid-icon", func(m *Manifest) { m.Contributes.Commands[0].Icon = "invalid-icon" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := fixture(t)
+			tt.change(&m)
+			if err := m.Validate(); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("expected error naming %q, got %v", tt.want, err)
+			}
+		})
+	}
+	m := fixture(t)
+	m.Contributes.Commands[0].Icon = ""
+	m.Contributes.Decorations = []Decoration{{ID: "git.blame", Kind: "line"}}
+	m.Activation = append(m.Activation, "onDecoration:git.blame")
+	m.Capabilities.Exec = []string{"git", strings.Repeat("a", 64), "a.b_c-d"}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestExecutable(t *testing.T) {
 	d := t.TempDir()
 	outside := t.TempDir()
@@ -97,6 +154,10 @@ func TestExecutable(t *testing.T) {
 	}
 	if _, e = m.Executable(d, "windows", "amd64"); e == nil {
 		t.Fatal("missing target")
+	}
+	m.Main["windows/amd64"] = "."
+	if _, e = m.Executable(d, "windows", "amd64"); e == nil {
+		t.Fatal("directory accepted as executable")
 	}
 	if e = os.Symlink(filepath.Join(outside, "target"), filepath.Join(d, "link")); e != nil {
 		t.Skip(e)
