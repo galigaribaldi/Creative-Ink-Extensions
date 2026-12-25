@@ -1,0 +1,76 @@
+{
+  "manifestVersion": 0,
+  "id": "git",
+  "name": "Git Default",
+  "version": "0.1.0",
+  "publisher": "galigaribaldi",
+  "description": "Control de código fuente con git: cambios, stage, commit, sincronizar y diff.",
+  "protocolVersion": 0,
+  "requires": {
+    "creativeInk": ">=1.1.0"
+  },
+  "main": {
+    "darwin/arm64": "bin/darwin-arm64/creative-ink-git",
+    "darwin/amd64": "bin/darwin-amd64/creative-ink-git",
+    "linux/amd64": "bin/linux-amd64/creative-ink-git",
+    "linux/arm64": "bin/linux-arm64/creative-ink-git",
+    "windows/amd64": "bin/windows-amd64/creative-ink-git.exe",
+    "darwin/universal": "bin/darwin-universal/creative-ink-git"
+  },
+  "capabilities": {
+    "workspace": "write",
+    "exec": [
+      "git"
+    ],
+    "network": true
+  },
+  "activation": [
+    "workspaceContains:.git",
+    "onView:git.changes",
+    "onCommand:git"
+  ],
+  "contributes": {
+    "views": [
+      {
+        "id": "git.changes",
+        "title": "Control de código",
+        "icon": "source-control",
+        "kind": "tree",
+        "location": "sidebar",
+        "input": {
+          "placeholder": "Mensaje (⌘Enter para commit)",
+          "submitCommand": "git.commit"
+        },
+        "titleActions": [
+          "git.commit",
+          "git.sync",
+          "git.refresh"
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "id": "git.commit",
+        "title": "Commit",
+        "icon": "check",
+        "ci": {
+          "name": "commit",
+          "usage": "ci git commit",
+          "description": "…"
+        }
+      }
+    ],
+    "decorations": [],
+    "configuration": [
+      {
+        "key": "plugin.git.autoRefresh",
+        "type": "bool",
+        "default": true,
+        "scopes": [
+          "user"
+        ],
+        "description": "…"
+      }
+    ]
+  }
+}
