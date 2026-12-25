@@ -3,7 +3,9 @@ package fakehost
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/galigaribaldi/Creative-Ink-Extensions/sdk/extension"
 	"github.com/galigaribaldi/Creative-Ink-Extensions/sdk/jsonrpc"
@@ -82,5 +84,52 @@ func TestTrustNotificationOrder(t *testing.T) {
 	var got string
 	if err := h.Call(context.Background(), "trust", nil, &got); err != nil || got != "trusted" {
 		t.Fatalf("trust %q: %v", got, err)
+	}
+}
+
+func TestNotificationCallsAndBackgroundWork(t *testing.T) {
+	var host extension.Host
+	runCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	results := make(chan error, 2)
+	h := Start(t, extension.Handlers{
+		Initialize: func(_ context.Context, _ *protocol.InitializeParams, h extension.Host) error { host = h; return nil },
+		Methods: map[string]jsonrpc.Handler{
+			"direct": func(ctx context.Context, _ *jsonrpc.Request) (any, error) {
+				if err := host.LogMessage(ctx, protocol.LogMessageParams{Message: "hola"}); err != nil {
+					results <- err
+					return nil, nil
+				}
+				_, err := host.ShowMessage(ctx, protocol.ShowMessageParams{})
+				results <- err
+				return nil, nil
+			},
+			"background": func(context.Context, *jsonrpc.Request) (any, error) {
+				go func() { _, err := host.ShowMessage(runCtx, protocol.ShowMessageParams{}); results <- err }()
+				return nil, nil
+			},
+		},
+	}, protocol.InitializeParams{})
+	for _, method := range []string{"direct", "background"} {
+		if err := h.Notify(context.Background(), method, nil); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-results:
+			if method == "direct" && !errors.Is(err, jsonrpc.ErrCallFromNotification) {
+				t.Fatalf("direct: %v", err)
+			}
+			if method == "background" && err != nil {
+				t.Fatalf("background: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s blocked", method)
+		}
+	}
+	if got := h.Requests(); len(got) != 1 || got[0].Method != protocol.MethodShowMessage {
+		t.Fatalf("requests: %+v", got)
+	}
+	if got := h.Notifications(); len(got) != 1 || got[0].Method != protocol.MethodLogMessage {
+		t.Fatalf("notifications: %+v", got)
 	}
 }

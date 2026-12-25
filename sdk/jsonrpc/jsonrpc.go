@@ -36,9 +36,20 @@ type Request struct {
 // IsNotification reports whether the request has no ID.
 func (r *Request) IsNotification() bool { return len(r.ID) == 0 }
 
-// Handler handles an incoming message. Notification handlers must return quickly.
+// Handler handles an incoming message. Notification handlers must return quickly;
+// launch slow work or calls to the peer in a goroutine using a context derived
+// from the context passed to Run, rather than the notification context.
 // Errors other than *Error become -32603 with message "Error interno".
 type Handler func(context.Context, *Request) (any, error)
+
+// ErrCallFromNotification indicates that a synchronous call would block the reader.
+var ErrCallFromNotification = errors.New("una notificación no puede hacer una llamada síncrona")
+
+type notificationKey struct{}
+
+// IsNotificationContext reports whether ctx comes from a notification handler.
+func IsNotificationContext(ctx context.Context) bool { return ctx.Value(notificationKey{}) != nil }
+
 type response struct {
 	Result json.RawMessage `json:"result"`
 	Error  *Error          `json:"error"`
@@ -97,6 +108,9 @@ func (c *Conn) send(v any) error {
 
 // Call sends a request and waits for its response.
 func (c *Conn) Call(ctx context.Context, method string, params, result any) error {
+	if IsNotificationContext(ctx) {
+		return ErrCallFromNotification
+	}
 	id := strconv.FormatUint(c.next.Add(1), 10)
 	ch := make(chan response, 1)
 	c.mu.Lock()
@@ -140,9 +154,7 @@ func (c *Conn) Notify(ctx context.Context, method string, params any) error {
 // Close cancels the connection and closes its reader when possible.
 func (c *Conn) Close() error {
 	c.once.Do(func() {
-		c.write.Lock()
 		close(c.done)
-		c.write.Unlock()
 		c.mu.Lock()
 		if c.cancel != nil {
 			c.cancel()
@@ -158,13 +170,23 @@ func (c *Conn) Close() error {
 	return nil
 }
 
-// Run reads messages until the connection closes or framing fails.
-func (c *Conn) Run(ctx context.Context) error {
+// Run reads messages until the connection closes or framing fails. It returns
+// nil if Close has been called; otherwise it returns the read or framing error.
+func (c *Conn) Run(ctx context.Context) (runErr error) {
 	ctx, cancel := context.WithCancel(ctx)
 	c.mu.Lock()
 	c.cancel = cancel
 	c.mu.Unlock()
-	defer func() { c.Close(); cancel(); c.wg.Wait() }()
+	defer func() {
+		select {
+		case <-c.done:
+			runErr = nil
+		default:
+		}
+		c.Close()
+		cancel()
+		c.wg.Wait()
+	}()
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -279,6 +301,9 @@ func (c *Conn) receive(ctx context.Context, b []byte) {
 			c.fail(nil, protocol.ErrorInvalidRequest, "Identificador inválido")
 			return
 		}
+	}
+	if req.IsNotification() {
+		ctx = context.WithValue(ctx, notificationKey{}, true)
 	}
 	handlerCtx, cancel := context.WithCancel(ctx)
 	if !req.IsNotification() {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -152,4 +153,54 @@ func TestLifecycleDeadline(t *testing.T) {
 	_ = hw.Close()
 	_ = client.Close()
 	<-clientDone
+}
+
+func TestLifecycleWithFilePipes(t *testing.T) {
+	for _, mode := range []string{"shutdown-exit", "eof", "exit"} {
+		t.Run(mode, func(t *testing.T) {
+			extRead, hostWrite, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			hostRead, extWrite, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer hostWrite.Close()
+			defer extWrite.Close()
+			client := jsonrpc.NewConn(hostRead, hostWrite, nil)
+			clientDone := make(chan struct{})
+			go func() { _ = client.Run(context.Background()); close(clientDone) }()
+			done := make(chan error, 1)
+			go func() { done <- RunIO(context.Background(), extRead, extWrite, Handlers{}) }()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err := client.Call(ctx, protocol.MethodInitialize, protocol.InitializeParams{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := client.Notify(ctx, protocol.MethodInitialized, nil); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "shutdown-exit" {
+				if err := client.Call(ctx, protocol.MethodShutdown, nil, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "eof" {
+				_ = hostWrite.Close()
+			} else if err := client.Notify(ctx, protocol.MethodExit, nil); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-done:
+				if (err == nil) != (mode == "shutdown-exit") {
+					t.Fatalf("RunIO: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal("RunIO did not stop")
+			}
+			_ = client.Close()
+			<-clientDone
+		})
+	}
 }

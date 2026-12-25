@@ -22,7 +22,10 @@ type Handlers struct {
 	Initialize func(context.Context, *protocol.InitializeParams, Host) error
 	// Shutdown runs after admitted handlers finish, within the shutdown deadline.
 	Shutdown func(context.Context) error
-	// Methods maps incoming method names to their handlers.
+	// Methods maps incoming method names to their handlers. Notification handlers
+	// must return quickly. Launch slow work or host calls in a goroutine using a
+	// context derived from the context passed to Run or RunIO, not the notification
+	// context; the extension must manage and stop those goroutines on shutdown.
 	Methods map[string]jsonrpc.Handler
 }
 
@@ -41,9 +44,16 @@ func (h Host) wait(ctx context.Context) error {
 	}
 }
 
+func (h Host) waitCall(ctx context.Context) error {
+	if jsonrpc.IsNotificationContext(ctx) {
+		return jsonrpc.ErrCallFromNotification
+	}
+	return h.wait(ctx)
+}
+
 // ShowText sends the corresponding host operation.
 func (h Host) ShowText(ctx context.Context, p protocol.ShowTextParams) error {
-	if e := h.wait(ctx); e != nil {
+	if e := h.waitCall(ctx); e != nil {
 		return e
 	}
 	return h.conn.Call(ctx, protocol.MethodShowText, p, nil)
@@ -51,7 +61,7 @@ func (h Host) ShowText(ctx context.Context, p protocol.ShowTextParams) error {
 
 // ShowDiff sends the corresponding host operation.
 func (h Host) ShowDiff(ctx context.Context, p protocol.ShowDiffParams) error {
-	if e := h.wait(ctx); e != nil {
+	if e := h.waitCall(ctx); e != nil {
 		return e
 	}
 	return h.conn.Call(ctx, protocol.MethodShowDiff, p, nil)
@@ -60,7 +70,7 @@ func (h Host) ShowDiff(ctx context.Context, p protocol.ShowDiffParams) error {
 // ShowMessage sends the corresponding host operation.
 func (h Host) ShowMessage(ctx context.Context, p protocol.ShowMessageParams) (protocol.ShowMessageResult, error) {
 	var r protocol.ShowMessageResult
-	if e := h.wait(ctx); e != nil {
+	if e := h.waitCall(ctx); e != nil {
 		return r, e
 	}
 	e := h.conn.Call(ctx, protocol.MethodShowMessage, p, &r)
@@ -70,7 +80,7 @@ func (h Host) ShowMessage(ctx context.Context, p protocol.ShowMessageParams) (pr
 // OpenTerminal sends the corresponding host operation.
 func (h Host) OpenTerminal(ctx context.Context, p protocol.OpenTerminalParams) (protocol.OpenTerminalResult, error) {
 	var r protocol.OpenTerminalResult
-	if e := h.wait(ctx); e != nil {
+	if e := h.waitCall(ctx); e != nil {
 		return r, e
 	}
 	e := h.conn.Call(ctx, protocol.MethodOpenTerminal, p, &r)
@@ -108,6 +118,7 @@ func Run(ctx context.Context, h Handlers) error { return RunIO(ctx, os.Stdin, os
 func RunIO(ctx context.Context, r io.Reader, w io.Writer, h Handlers) error {
 	var mu sync.Mutex
 	state := 0
+	exited := false
 	active := map[uint64]context.CancelFunc{}
 	var next uint64
 	changed := make(chan struct{}, 1)
@@ -123,6 +134,7 @@ func RunIO(ctx context.Context, r io.Reader, w io.Writer, h Handlers) error {
 		defer mu.Unlock()
 		switch req.Method {
 		case protocol.MethodExit:
+			exited = true
 			return func(context.Context, *jsonrpc.Request) (any, error) { conn.Close(); return nil, nil }
 		case protocol.MethodInitialize:
 			if state != 0 {
@@ -224,9 +236,13 @@ func RunIO(ctx context.Context, r io.Reader, w io.Writer, h Handlers) error {
 	err := conn.Run(ctx)
 	mu.Lock()
 	shutdown := state == 4
+	wasExited := exited
 	mu.Unlock()
 	if !shutdown {
 		return errors.New("la conexión terminó sin shutdown")
+	}
+	if wasExited {
+		return nil
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) || ctx.Err() != nil {
 		return nil

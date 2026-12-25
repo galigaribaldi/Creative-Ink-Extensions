@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -277,5 +279,61 @@ func TestOutputContainsOnlyFrames(t *testing.T) {
 	}
 	if _, err := reader.ReadByte(); err != io.EOF {
 		t.Fatalf("extra output: %v", err)
+	}
+}
+
+type blockingWriter struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (w *blockingWriter) Write(p []byte) (int, error) {
+	select {
+	case <-w.started:
+	default:
+		close(w.started)
+	}
+	<-w.release
+	return len(p), nil
+}
+
+func TestCloseDoesNotWaitForWriter(t *testing.T) {
+	w := &blockingWriter{started: make(chan struct{}), release: make(chan struct{})}
+	c := NewConn(strings.NewReader(""), w, nil)
+	writeDone := make(chan error, 1)
+	go func() { writeDone <- c.Notify(context.Background(), "test", nil) }()
+	<-w.started
+	closeDone := make(chan struct{})
+	go func() { _ = c.Close(); close(closeDone) }()
+	select {
+	case <-closeDone:
+	case <-time.After(time.Second):
+		close(w.release)
+		t.Fatal("Close waited for the writer")
+	}
+	close(w.release)
+	<-writeDone
+	if err := c.Notify(context.Background(), "late", nil); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("write after Close: %v", err)
+	}
+}
+
+func TestRunClosedReader(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	c := NewConn(r, io.Discard, nil)
+	done := make(chan error, 1)
+	go func() { done <- c.Run(context.Background()) }()
+	_ = c.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run after Close: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run did not stop")
 	}
 }
